@@ -869,6 +869,54 @@ test("Add Task creates a workspace task container in a code-workspace file", asy
   assert.equal(root.tasks.tasks[0].label, "New task");
 });
 
+for (const location of ["top-level tasks", "settings.tasks"]) {
+  test(`Add Task preserves inputs and comments in ${location} without a task array`, async () => {
+    const app = setup();
+    app.vscode.workspace.workspaceFile = "example.code-workspace";
+    const taskConfiguration = `{
+      "version": "2.0.0",
+      // Keep the environment prompt.
+      "inputs": [{ "id": "environment", "type": "promptString", "description": "Environment" }]
+    }`;
+    const workspaceTasks = location === "top-level tasks"
+      ? `"tasks": ${taskConfiguration}`
+      : `"settings": { "tasks": ${taskConfiguration} }`;
+    app.setDocumentText(`{ "folders": [{ "path": "." }], ${workspaceTasks} }`);
+
+    await app.commands.get("explorerTasks.addTask")();
+
+    assert.deepEqual(app.errors, []);
+    const updatedText = app.getDocumentText();
+    const { parse } = require("jsonc-parser");
+    const root = parse(updatedText);
+    const updatedTasks = location === "top-level tasks" ? root.tasks : root.settings.tasks;
+    assert.equal(updatedTasks.version, "2.0.0");
+    assert.deepEqual(updatedTasks.inputs, parse(taskConfiguration).inputs);
+    assert.deepEqual(updatedTasks.tasks.map(task => task.label), ["New task"]);
+    assert.match(updatedText, /\/\/ Keep the environment prompt\./);
+    assert.notEqual(app.editor.selection, undefined);
+  });
+}
+
+test("Add Task preserves comments inside an empty task array", async () => {
+  const app = setup();
+  app.vscode.workspace.workspaceFolders = [{ uri: "workspace" }];
+  app.setDocumentText(`{
+    "version": "2.0.0",
+    "tasks": [
+      // Keep this note for future task definitions.
+    ]
+  }`);
+
+  await app.commands.get("explorerTasks.addTask")();
+
+  assert.deepEqual(app.errors, []);
+  const updatedText = app.getDocumentText();
+  const root = require("jsonc-parser").parse(updatedText);
+  assert.deepEqual(root.tasks.map(task => task.label), ["New task"]);
+  assert.match(updatedText, /\/\/ Keep this note for future task definitions\./);
+});
+
 test("Add Input inserts a uniquely identified promptString template", async () => {
   const app = setup();
   app.vscode.workspace.workspaceFolders = [{ uri: "workspace" }];

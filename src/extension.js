@@ -850,7 +850,7 @@ async function addTask() {
 
     let path;
     let definitions;
-    let createContainer;
+    let createContainer = false;
     if (Array.isArray(root?.tasks)) {
       path = ["tasks"];
       definitions = root.tasks;
@@ -860,13 +860,16 @@ async function addTask() {
     } else if (Array.isArray(root?.settings?.tasks?.tasks)) {
       path = ["settings", "tasks", "tasks"];
       definitions = root.settings.tasks.tasks;
+    } else if (root?.tasks && typeof root.tasks === "object") {
+      path = ["tasks", "tasks"];
+    } else if (root?.settings?.tasks && typeof root.settings.tasks === "object" && !Array.isArray(root.settings.tasks)) {
+      path = ["settings", "tasks", "tasks"];
     } else {
       path = ["tasks"];
-      definitions = [];
-      createContainer = vscode.workspace.workspaceFile;
+      createContainer = Boolean(vscode.workspace.workspaceFile);
     }
 
-    const labels = new Set(definitions.map(definition => definition?.label));
+    const labels = new Set(definitions?.map(definition => definition?.label));
     let label = "New task";
     for (let suffix = 2; labels.has(label); suffix += 1) {
       label = `New task ${suffix}`;
@@ -889,10 +892,10 @@ async function addTask() {
         throw new Error("The task configuration could not be created");
       }
     } else {
-      const targetPath = definitions.length > 0
+      const targetPath = definitions
         ? [...path, definitions.length]
         : path;
-      const value = definitions.length > 0
+      const value = definitions
         ? definition
         : createContainer
           ? { version: "2.0.0", tasks: [definition] }

@@ -1,0 +1,10 @@
+{
+  "folders": [{ "path": "." }],
+  "tasks": {
+    "version": "2.0.0",
+    // Keep the environment prompt.
+    "inputs": [
+      { "id": "environment", "type": "promptString", "description": "Environment" }
+    ]
+  }
+}

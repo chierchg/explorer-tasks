@@ -39,6 +39,18 @@ Before completing a release, manually verify:
 - Editing `tasks.json` refreshes the view.
 - Workspace and folder tasks retain their expected order in a multi-root workspace.
 
+### Add and run task configuration fixtures
+
+The default debug launch opens `test-workspace` with its sample folder tasks. Use a fixture when you need to reproduce a particular configuration, such as a workspace that defines inputs before it defines any tasks.
+
+The Extension Development Host uses the folder or workspace opened by the launch configuration. In a folder window, **Add Task** writes to `.vscode/tasks.json`. In a window opened from a `.code-workspace` file, it writes to that file. VS Code can still list tasks from any folders included in the workspace.
+
+1. Put the fixture under `test-workspace/fixtures/`. For folder-level tasks, create a fixture folder with its own `.vscode/tasks.json`. For workspace-level tasks, put the task configuration in a `.code-workspace` file and point its `folders` entries at the folders needed for the test. Use an isolated folder if the test needs to start without folder-level tasks.
+2. In [`.vscode/launch.json`](.vscode/launch.json), copy the **Run Explorer Tasks** configuration, give it a descriptive name, and change its second argument to the fixture folder or `.code-workspace` file. Keep the `--extensionDevelopmentPath` argument so the host loads the code from this checkout.
+3. Select the new configuration in **Run and Debug** and press **F5**. Run the relevant **Explorer Tasks** command in the Extension Development Host and inspect the fixture file if the command edits it. Restore the fixture to its starting state before repeating an edit test.
+
+For example, **Run Explorer Tasks (Workspace Inputs Without Tasks)** starts with an empty task list. Run **Explorer Tasks: Add Task** from the Command Palette and check that the new task, the original `environment` input, and its comment are all present in the workspace file.
+
 ## Build the VSIX
 
 Run either the **Build package** task or:
