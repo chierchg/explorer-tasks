@@ -31,10 +31,11 @@ See the [VS Code Tasks guide](https://code.visualstudio.com/docs/editor/tasks) f
 
 ## Task controls
 
-- Click an idle task to run it.
+- Click an idle task or its inline **Play** button to run it.
 - Click the Stop action to terminate a running task.
 - Click the Edit action to open its definition in `tasks.json`.
 - Click the Hide/Unhide action to hide or reveal a task in the view.
+- Hover over a task to inspect its details.
 
 *Remarks:*
 
@@ -46,14 +47,17 @@ See the [VS Code Tasks guide](https://code.visualstudio.com/docs/editor/tasks) f
 ## Toolbar actions
 
 - Create a new `.vscode/tasks.json` file if none exists.
-- Add a shell task with a unique label and a placeholder command.
-- Add an input template from the `…` menu.
-- Reload the task list manually.
+- Switch between click-to-run and click-to-select modes.
 - Switch between Flat View and Tree View when groups exist.
 - Expand or Collapse groups in Tree View.
 - Show hidden tasks if any exist.
+- From the `…` menu:
+  - Add a shell task.
+  - Add an input template.
+  - Reload the task list.
+  - Open `tasks.json` file.
 
-Flat/Tree and Expand/Collapse settings are saved per workspace in `.vscode/settings.json`.
+The task lock, view mode, and group expansion are saved in workspace settings. VS Code stores these in `.vscode/settings.json` for a folder, or under `settings` in a `.code-workspace` file.
 
 ## Organize tasks into groups
 

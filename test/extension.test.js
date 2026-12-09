@@ -36,6 +36,134 @@ test("task detail appears safely in its tooltip", async () => {
   assert.match(item.tooltip.value, /Click to run/);
 });
 
+test("the task row lock is saved in workspace settings and responds to settings changes", async () => {
+  const settings = {};
+  const app = setup([], settings);
+  let [item] = await app.provider.getChildren();
+  assert.equal(app.contexts.get("explorerTasks.lockTasks"), false);
+  assert.equal(item.command.command, "explorerTasks.runTask");
+  assert.equal(item.command.arguments[0], item);
+
+  await app.commands.get("explorerTasks.lockTasks")();
+  assert.equal(settings.lockTasks, true);
+  [item] = await app.provider.getChildren();
+  assert.equal(app.contexts.get("explorerTasks.lockTasks"), true);
+  assert.equal(item.command, undefined);
+  assert.match(item.tooltip.value, /Use the Run action/);
+
+  const reactivated = setup([], settings);
+  [item] = await reactivated.provider.getChildren();
+  assert.equal(reactivated.contexts.get("explorerTasks.lockTasks"), true);
+  assert.equal(item.command, undefined);
+
+  await reactivated.commands.get("explorerTasks.unlockTasks")();
+  [item] = await reactivated.provider.getChildren();
+  assert.equal(reactivated.contexts.get("explorerTasks.lockTasks"), false);
+  assert.equal(item.command.command, "explorerTasks.runTask");
+  assert.equal(settings.lockTasks, false);
+
+  let refreshed = false;
+  reactivated.provider.onDidChangeTreeData(() => { refreshed = true; });
+  settings.lockTasks = true;
+  reactivated.changeConfiguration({
+    affectsConfiguration: key => key === "explorerTasks.lockTasks"
+  });
+  reactivated.runTimers();
+  assert.equal(refreshed, true);
+  [item] = await reactivated.provider.getChildren();
+  assert.equal(item.command, undefined);
+});
+
+test("the Tasks view publishes the saved lock state before showing its toolbar toggle", async () => {
+  const app = setup([], { lockTasks: true });
+  const executeCommand = app.vscode.commands.executeCommand;
+  const publishingLockState = Promise.withResolvers();
+  const finishPublishing = Promise.withResolvers();
+  app.vscode.commands.executeCommand = async (command, key, value) => {
+    if (command === "setContext" && key === "explorerTasks.lockTasks") {
+      publishingLockState.resolve();
+      await finishPublishing.promise;
+    }
+    return executeCommand(command, key, value);
+  };
+
+  const loading = app.provider.getChildren();
+  await publishingLockState.promise;
+  assert.equal(app.contexts.get("explorerTasks.taskConfigurationChecked"), undefined);
+  finishPublishing.resolve();
+  await loading;
+  assert.equal(app.contexts.get("explorerTasks.lockTasks"), true);
+  assert.equal(app.contexts.get("explorerTasks.taskConfigurationChecked"), true);
+});
+
+test("the tooltip reconstructs a command from execution arguments and shows dependencies", async () => {
+  const app = setup();
+  app.vscode.workspace.getConfiguration = section => section === "explorerTasks"
+    ? { get: (_, fallback) => fallback }
+    : { inspect: () => ({ workspaceValue: [{
+        label: "watch",
+        command: "default-command",
+        dependsOn: ["Prepare", { type: "npm", script: "lint" }]
+      }] }) };
+  app.vscode.tasks.fetchTasks = async () => [{
+    ...task,
+    execution: {
+      command: "platform-command",
+      args: [
+        "--output",
+        { value: "dist folder", quoting: 2 },
+        { value: "$OUTPUT dir", quoting: 3 },
+        { value: "another folder", quoting: 1 },
+        ""
+      ]
+    }
+  }];
+
+  const [item] = await app.provider.getChildren();
+  assert(item.tooltip.value.includes(
+    "Click to run\n\n**Command**\n\n    platform-command --output 'dist folder' \"$OUTPUT dir\" another\\ folder ''"
+  ));
+  assert.match(item.tooltip.value, /\*\*Depends on\*\*\n\n    Prepare\n    \{"type":"npm","script":"lint"\}/);
+  assert.doesNotMatch(item.tooltip.value, /default-command/);
+  assert.doesNotMatch(item.tooltip.value, /\*\*Arguments\*\*/);
+  assert.ok(item.tooltip.value.endsWith("**Scope** Workspace"));
+});
+
+test("the tooltip preserves a full shell command provided by VS Code", async () => {
+  const app = setup();
+  app.vscode.tasks.fetchTasks = async () => [{
+    ...task,
+    execution: { commandLine: 'echo "hello world" && ls' }
+  }];
+  const [item] = await app.provider.getChildren();
+  assert(item.tooltip.value.includes('    echo "hello world" && ls\n'));
+});
+
+test("the tooltip quotes a process executable and its literal arguments", async () => {
+  const app = setup();
+  app.vscode.tasks.fetchTasks = async () => [{
+    ...task,
+    execution: { process: "/tools/My Build", args: ["$OUTPUT", "don't split"] }
+  }];
+  const [item] = await app.provider.getChildren();
+  assert(item.tooltip.value.includes("    '/tools/My Build' '$OUTPUT' 'don'\\''t split'\n"));
+});
+
+test("the tooltip keeps multiline configured commands in the code block", async () => {
+  const app = setup();
+  app.vscode.workspace.getConfiguration = section => section === "explorerTasks"
+    ? { get: (_, fallback) => fallback }
+    : { inspect: () => ({ workspaceValue: [{
+        label: "watch",
+        command: "echo first\r\n" + "```\r\necho last",
+        dependsOn: "Prepare"
+      }] }) };
+
+  const [item] = await app.provider.getChildren();
+  assert(item.tooltip.value.includes("    echo first\n    ```\n    echo last"));
+  assert.match(item.tooltip.value, /\*\*Depends on\*\*\n\n    Prepare/);
+});
+
 test("configured task icons and colors are shown", async () => {
   const app = setup();
   app.vscode.workspace.getConfiguration = section => section === "explorerTasks"
@@ -243,7 +371,7 @@ test("workspace tasks precede folders, each in JSON order", async () => {
     "workspace:Z|workspace:A|one:Z|one:A|two:Z|two:A");
 });
 
-function setup(initial = []) {
+function setup(initial = [], explorerSettings = { "grouping.expanded": true, viewMode: "tree" }) {
   const commands = new Map();
   const errors = [];
   const emitters = [];
@@ -259,7 +387,6 @@ function setup(initial = []) {
   const contexts = new Map();
   const contextUpdates = [];
   const workspaceValues = new Map();
-  const explorerSettings = { "grouping.expanded": true, viewMode: "tree" };
   const taskWatcherCallbacks = {};
   const timers = new Map();
   let nextTimerId = 0;
@@ -267,6 +394,7 @@ function setup(initial = []) {
   const disposable = () => ({ disposed: false, dispose() { this.disposed = true; } });
   const vscode = {
     TaskScope: { Global: 1, Workspace: 2 },
+    ShellQuoting: { Escape: 1, Strong: 2, Weak: 3 },
     ConfigurationTarget: { Workspace: 2 },
     EventEmitter: class {
       constructor() { this.disposed = false; this.listeners = new Set(); emitters.push(this); }
@@ -340,7 +468,10 @@ function setup(initial = []) {
       getConfiguration: section => section === "explorerTasks"
         ? {
             get: (key, fallback) => explorerSettings[key] ?? fallback,
-            update: async (key, value) => { explorerSettings[key] = value; }
+            update: async (key, value, target) => {
+              assert.equal(target, vscode.ConfigurationTarget.Workspace);
+              explorerSettings[key] = value;
+            }
           }
         : { inspect: () => ({ workspaceValue: [{ label: "watch" }] }) },
       openTextDocument: async uri => {
@@ -521,14 +652,14 @@ test("unchanged view contexts are not sent again", async () => {
   const app = setup();
 
   await app.provider.getChildren();
-  assert.equal(app.contextUpdates.length, 7);
+  assert.equal(app.contextUpdates.length, 8);
   await app.provider.getChildren();
-  assert.equal(app.contextUpdates.length, 7);
+  assert.equal(app.contextUpdates.length, 8);
 
   await app.provider.setShowHidden(true);
   await app.provider.getChildren();
-  assert.equal(app.contextUpdates.length, 8);
-  assert.deepEqual(app.contextUpdates[7], ["explorerTasks.showHiddenTasks", true]);
+  assert.equal(app.contextUpdates.length, 9);
+  assert.deepEqual(app.contextUpdates[8], ["explorerTasks.showHiddenTasks", true]);
 });
 
 test("Run delegates to VS Code and start events update the view", async () => {
@@ -686,13 +817,18 @@ test("state-specific view commands set explicit states", async () => {
 test("tasks with the same name in different folders remain independent", async () => {
   const app = setup();
   const tasks = ["one", "two"].map(name => ({ ...task, scope: { name, uri: { toString: () => `file:///${name}` } } }));
+  app.vscode.workspace.workspaceFolders = tasks.map(item => item.scope);
   app.vscode.tasks.fetchTasks = async () => tasks;
   app.start(execution(tasks[0]));
   const items = await app.provider.getChildren();
   assert.equal(items[0].running, true);
   assert.equal(items[1].running, false);
   assert.equal(items[1].task.scope.name, "two");
-  assert.equal(items[1].description, undefined);
+  assert.equal(items[0].description, "one");
+  assert.equal(items[1].description, "two");
+  assert(items[1].tooltip.value.trimEnd().endsWith("**Source folder**\n\n    file:///two"));
+  await app.commands.get("explorerTasks.runTask")(items[1]);
+  assert.equal(app.provider.getExecution(items[1]).task, tasks[1]);
 });
 
 test("duplicate labels in one scope are disabled warning rows and reported once", async () => {
@@ -978,7 +1114,7 @@ test("activation resources include provider cleanup", () => {
   assert.equal(app.provider.runningTasks.size, 0);
 });
 
-test("Run stays in the context menu while Stop and Modify remain inline", () => {
+test("idle tasks show Run in the context menu and show inline Run only when locked", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
   for (const command of ["explorerTasks.runTask", "explorerTasks.stopTask", "explorerTasks.modifyTask"]) {
     assert(manifest.contributes.menus.commandPalette.some(entry => entry.command === command && entry.when === "false"));
@@ -999,7 +1135,12 @@ test("Run stays in the context menu while Stop and Modify remain inline", () => 
   assert(itemMenus
     .filter(entry => entry.command !== "explorerTasks.duplicateLabelWarning")
     .every(entry => !entry.when.includes("explorerTaskDuplicate")));
-  assert(!itemMenus.find(entry => entry.command === "explorerTasks.runTask").group.startsWith("inline"));
+  const runActions = itemMenus.filter(entry => entry.command === "explorerTasks.runTask");
+  assert.deepEqual(runActions.map(entry => entry.group), ["inline@1", "1_run@1"]);
+  assert.equal(runActions[0].when,
+    "view == explorerTasks.tasksView && explorerTasks.lockTasks && (viewItem == explorerTask || viewItem == explorerTaskHidden)");
+  assert.equal(runActions[1].when,
+    "view == explorerTasks.tasksView && (viewItem == explorerTask || viewItem == explorerTaskHidden)");
   assert(itemMenus.find(entry => entry.command === "explorerTasks.stopTask").group.startsWith("inline"));
   assert(itemMenus.find(entry => entry.command === "explorerTasks.modifyTask").group.startsWith("inline"));
   assert.deepEqual(
@@ -1016,12 +1157,8 @@ test("Run stays in the context menu while Stop and Modify remain inline", () => 
     entry.command === "explorerTasks.openExistingTaskConfiguration"
   ));
   const commands = new Map(manifest.contributes.commands.map(command => [command.command, command]));
-  assert.equal(commands.get("explorerTasks.expandGroups").icon, "$(expand-all)");
-  assert.equal(commands.get("explorerTasks.collapseGroups").icon, "$(collapse-all)");
-  assert.equal(commands.get("explorerTasks.showFlatView").icon, "$(list-flat)");
-  assert.equal(commands.get("explorerTasks.showTreeView").icon, "$(list-tree)");
   assert.equal(commands.get("explorerTasks.addTask").icon, "$(add)");
-  assert.equal(commands.get("explorerTasks.addInput").title, "Add Input…");
+  assert.equal(commands.get("explorerTasks.addInput").title, "Add Input");
   assert(manifest.contributes.menus["view/title"].some(entry =>
     entry.command === "explorerTasks.addInput" &&
       entry.group === "configuration@1"
@@ -1033,8 +1170,12 @@ test("Run stays in the context menu while Stop and Modify remain inline", () => 
   ));
   assert.equal(
     commands.get("explorerTasks.openExistingTaskConfiguration").enablement,
-    "explorerTasks.hasTaskConfiguration"
+    "explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskConfiguration"
   );
+  for (const command of ["openTaskConfiguration", "addTask", "addInput"]) {
+    assert.equal(commands.get(`explorerTasks.${command}`).enablement, "explorerTasks.taskConfigurationChecked");
+  }
+  assert.equal(commands.get("explorerTasks.refresh").enablement, undefined);
   assert(manifest.contributes.menus["view/title"].some(entry =>
     entry.command === "explorerTasks.openTaskDocumentation" &&
       entry.group === "help@1"
@@ -1042,13 +1183,20 @@ test("Run stays in the context menu while Stop and Modify remain inline", () => 
   assert(manifest.contributes.menus["view/title"].some(entry =>
     entry.command === "explorerTasks.addTask" &&
       entry.when === "view == explorerTasks.tasksView" &&
-      entry.group === "navigation@3"
+      entry.group === "configuration@0"
   ));
+  for (const command of ["explorerTasks.lockTasks", "explorerTasks.unlockTasks"]) {
+    const menu = manifest.contributes.menus["view/title"].find(entry =>
+      entry.command === command
+    );
+    assert.equal(menu.group, "navigation@3");
+    assert(menu.when.split(" && ").includes("explorerTasks.taskConfigurationChecked"));
+  }
   assert.equal(
     manifest.contributes.menus["view/title"].find(entry =>
       entry.command === "explorerTasks.refresh"
     ).group,
-    "navigation@4"
+    "configuration@3"
   );
   assert(manifest.contributes.menus["view/title"]
     .filter(entry => /Groups|View/.test(entry.command))
@@ -1065,6 +1213,28 @@ test("Run stays in the context menu while Stop and Modify remain inline", () => 
     entry.contents.includes("[Create tasks.json]") &&
       entry.when === "explorerTasks.taskConfigurationChecked && !explorerTasks.hasTaskConfiguration"
   ));
+});
+
+test("toolbar toggle icons represent the current state", () => {
+  const { contributes } = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
+  const toolbar = contributes.menus["view/title"];
+  for (const [action, icon, state] of [
+    ["showHiddenTasks", "eye-closed", "!explorerTasks.showHiddenTasks"],
+    ["hideHiddenTasks", "eye", "explorerTasks.showHiddenTasks"],
+    ["lockTasks", "unlock", "!explorerTasks.lockTasks"],
+    ["unlockTasks", "lock", "explorerTasks.lockTasks"],
+    ["expandGroups", "collapse-all", "!explorerTasks.groupsExpanded"],
+    ["collapseGroups", "expand-all", "explorerTasks.groupsExpanded"],
+    ["showFlatView", "list-tree", "explorerTasks.treeViewMode"],
+    ["showTreeView", "list-flat", "!explorerTasks.treeViewMode"]
+  ]) {
+    const command = `explorerTasks.${action}`;
+    assert.equal(contributes.commands.find(entry => entry.command === command).icon, `$(${icon})`);
+    const menu = toolbar.find(entry => entry.command === command);
+    assert.match(menu.group, /^navigation@/);
+    assert(menu.when.split(" && ").includes("explorerTasks.taskConfigurationChecked"), menu.when);
+    assert(menu.when.split(" && ").includes(state), menu.when);
+  }
 });
 
 test("only explicitly configured project tasks are listed", async () => {
