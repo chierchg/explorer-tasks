@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Click-to-run remains the default. Use the Tasks toolbar lock to switch to click-to-select and start tasks with the inline **Run** button. The choice is saved per workspace.
+- Hover over a task to see its full command, dependencies, and source. In multi-root workspaces, task rows also show their source so tasks with the same name are easier to tell apart.
+- Find **Add Task** and **Refresh Tasks** in the Tasks **…** menu.
+- Task configuration actions and toolbar toggles wait for the initial task list to load.
+
 ## 1.0.3
 
 - Preserve existing task inputs and JSONC comments when **Add Task** creates a missing task array in a `.code-workspace` file or adds the first task to an empty array.

@@ -29,7 +29,9 @@ npm test
 
 Before completing a release, manually verify:
 
-- Clicking an idle task runs it; stopping requires the inline Stop action.
+- Clicking an idle task runs it in click-to-run mode.
+- Clicking the inline **Run** button runs it in click-to-select mode.
+- Clicking the inline Stop action stops a running task.
 - The Modify action opens the correct task definition without selecting text.
 - Running state updates for tasks started inside and outside the extension.
 - Task details appear in tooltips.

@@ -1,7 +1,7 @@
 {
   "name": "explorer-tasks",
   "displayName": "Explorer Tasks",
-  "description": "Run VS Code tasks directly from the Explorer.",
+  "description": "Run tasks directly from the Explorer.",
   "version": "1.0.3",
   "publisher": "yokopoco",
   "icon": "media/icon.png",
@@ -60,7 +60,7 @@
       },
       {
         "command": "explorerTasks.refresh",
-        "title": "Refresh",
+        "title": "Refresh Tasks",
         "category": "Explorer Tasks",
         "icon": "$(refresh)"
       },
@@ -74,13 +74,14 @@
         "command": "explorerTasks.openTaskConfiguration",
         "title": "Open or Create tasks.json",
         "category": "Explorer Tasks",
-        "icon": "$(new-file)"
+        "icon": "$(new-file)",
+        "enablement": "explorerTasks.taskConfigurationChecked"
       },
       {
         "command": "explorerTasks.openExistingTaskConfiguration",
         "title": "Open tasks.json",
         "category": "Explorer Tasks",
-        "enablement": "explorerTasks.hasTaskConfiguration"
+        "enablement": "explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskConfiguration"
       },
       {
         "command": "explorerTasks.openTaskDocumentation",
@@ -91,12 +92,14 @@
         "command": "explorerTasks.addTask",
         "title": "Add Task",
         "category": "Explorer Tasks",
-        "icon": "$(add)"
+        "icon": "$(add)",
+        "enablement": "explorerTasks.taskConfigurationChecked"
       },
       {
         "command": "explorerTasks.addInput",
-        "title": "Add Input…",
-        "category": "Explorer Tasks"
+        "title": "Add Input",
+        "category": "Explorer Tasks",
+        "enablement": "explorerTasks.taskConfigurationChecked"
       },
       {
         "command": "explorerTasks.duplicateLabelWarning",
@@ -121,13 +124,25 @@
         "command": "explorerTasks.showHiddenTasks",
         "title": "Show Hidden",
         "category": "Explorer Tasks",
-        "icon": "$(eye)"
+        "icon": "$(eye-closed)"
       },
       {
         "command": "explorerTasks.hideHiddenTasks",
         "title": "Mask Hidden",
         "category": "Explorer Tasks",
-        "icon": "$(eye-closed)"
+        "icon": "$(eye)"
+      },
+      {
+        "command": "explorerTasks.lockTasks",
+        "title": "Lock Tasks (Click to Select)",
+        "category": "Explorer Tasks",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "explorerTasks.unlockTasks",
+        "title": "Unlock Tasks (Click to Run)",
+        "category": "Explorer Tasks",
+        "icon": "$(lock)"
       },
       {
         "command": "explorerTasks.toggleGroupExpansion",
@@ -144,25 +159,25 @@
         "command": "explorerTasks.expandGroups",
         "title": "Expand",
         "category": "Explorer Tasks",
-        "icon": "$(expand-all)"
+        "icon": "$(collapse-all)"
       },
       {
         "command": "explorerTasks.collapseGroups",
         "title": "Collapse",
         "category": "Explorer Tasks",
-        "icon": "$(collapse-all)"
+        "icon": "$(expand-all)"
       },
       {
         "command": "explorerTasks.showFlatView",
         "title": "Flat View",
         "category": "Explorer Tasks",
-        "icon": "$(list-flat)"
+        "icon": "$(list-tree)"
       },
       {
         "command": "explorerTasks.showTreeView",
         "title": "Tree View",
         "category": "Explorer Tasks",
-        "icon": "$(list-tree)"
+        "icon": "$(list-flat)"
       }
     ],
     "configuration": {
@@ -172,6 +187,11 @@
           "type": "boolean",
           "default": true,
           "description": "Expand task groups by default."
+        },
+        "explorerTasks.lockTasks": {
+          "type": "boolean",
+          "default": false,
+          "description": "Select tasks on click and use the inline Run button to start tasks."
         },
         "explorerTasks.viewMode": {
           "type": "string",
@@ -235,6 +255,14 @@
           "when": "false"
         },
         {
+          "command": "explorerTasks.lockTasks",
+          "when": "false"
+        },
+        {
+          "command": "explorerTasks.unlockTasks",
+          "when": "false"
+        },
+        {
           "command": "explorerTasks.expandGroups",
           "when": "false"
         },
@@ -252,14 +280,14 @@
         },
         {
           "command": "explorerTasks.toggleViewMode",
-          "when": "explorerTasks.hasTaskGroups"
+          "when": "explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskGroups"
         }
       ],
       "view/title": [
         {
-          "command": "explorerTasks.openExistingTaskConfiguration",
+          "command": "explorerTasks.addTask",
           "when": "view == explorerTasks.tasksView",
-          "group": "configuration@2"
+          "group": "configuration@0"
         },
         {
           "command": "explorerTasks.addInput",
@@ -267,52 +295,67 @@
           "group": "configuration@1"
         },
         {
+          "command": "explorerTasks.openExistingTaskConfiguration",
+          "when": "view == explorerTasks.tasksView",
+          "group": "configuration@2"
+        },
+        {
+          "command": "explorerTasks.refresh",
+          "when": "view == explorerTasks.tasksView",
+          "group": "configuration@3"
+        },
+        {
           "command": "explorerTasks.openTaskDocumentation",
           "when": "view == explorerTasks.tasksView",
           "group": "help@1"
         },
         {
-          "command": "explorerTasks.addTask",
-          "when": "view == explorerTasks.tasksView",
-          "group": "navigation@3"
-        },
-        {
           "command": "explorerTasks.showHiddenTasks",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasHiddenTasks && !explorerTasks.showHiddenTasks",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasHiddenTasks && !explorerTasks.showHiddenTasks",
           "group": "navigation@0"
         },
         {
           "command": "explorerTasks.hideHiddenTasks",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasHiddenTasks && explorerTasks.showHiddenTasks",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasHiddenTasks && explorerTasks.showHiddenTasks",
           "group": "navigation@0"
         },
         {
-          "command": "explorerTasks.refresh",
-          "when": "view == explorerTasks.tasksView",
-          "group": "navigation@4"
+          "command": "explorerTasks.lockTasks",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && !explorerTasks.lockTasks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "explorerTasks.unlockTasks",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.lockTasks",
+          "group": "navigation@3"
         },
         {
           "command": "explorerTasks.expandGroups",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode && !explorerTasks.groupsExpanded",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode && !explorerTasks.groupsExpanded",
           "group": "navigation@1"
         },
         {
           "command": "explorerTasks.collapseGroups",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode && explorerTasks.groupsExpanded",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode && explorerTasks.groupsExpanded",
           "group": "navigation@1"
         },
         {
           "command": "explorerTasks.showFlatView",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskGroups && explorerTasks.treeViewMode",
           "group": "navigation@2"
         },
         {
           "command": "explorerTasks.showTreeView",
-          "when": "view == explorerTasks.tasksView && explorerTasks.hasTaskGroups && !explorerTasks.treeViewMode",
+          "when": "view == explorerTasks.tasksView && explorerTasks.taskConfigurationChecked && explorerTasks.hasTaskGroups && !explorerTasks.treeViewMode",
           "group": "navigation@2"
         }
       ],
       "view/item/context": [
+        {
+          "command": "explorerTasks.runTask",
+          "when": "view == explorerTasks.tasksView && explorerTasks.lockTasks && (viewItem == explorerTask || viewItem == explorerTaskHidden)",
+          "group": "inline@1"
+        },
         {
           "command": "explorerTasks.runTask",
           "when": "view == explorerTasks.tasksView && (viewItem == explorerTask || viewItem == explorerTaskHidden)",

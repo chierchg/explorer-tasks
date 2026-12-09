@@ -137,16 +137,18 @@ class TasksProvider {
           );
 
       const hasTaskGroups = displayed.some(({ task }) => hasGroupPath(task.name));
-      const mode = viewMode();
-      const groupsExpanded = groupsExpandedByDefault();
+      const settings = vscode.workspace.getConfiguration("explorerTasks");
+      const mode = settings.get?.("viewMode", "tree") ?? "tree";
+      const groupsExpanded = settings.get?.("grouping.expanded", true) ?? true;
+      const lockTasks = settings.get?.("lockTasks", false) === true;
       const hasTaskConfiguration = await taskConfigurationExists();
       await this.updateContexts({
         "explorerTasks.hasHiddenTasks": hasHiddenTasks,
         "explorerTasks.showHiddenTasks": this.showHidden,
+        "explorerTasks.lockTasks": lockTasks,
         "explorerTasks.hasTaskGroups": hasTaskGroups,
         "explorerTasks.treeViewMode": mode === "tree",
         "explorerTasks.groupsExpanded": groupsExpanded,
-        "explorerTasks.taskConfigurationChecked": true,
         "explorerTasks.hasTaskConfiguration": hasTaskConfiguration
       });
 
@@ -155,10 +157,7 @@ class TasksProvider {
           task,
           key,
           !duplicateLabel && executionsByTask.has(key),
-          configuredTaskIcon(definition),
-          definition?.hide === true,
-          false,
-          duplicateLabel
+          { definition, duplicate: duplicateLabel, locked: lockTasks }
         );
       });
       const orphanItems = [];
@@ -178,15 +177,15 @@ class TasksProvider {
           execution.task,
           key,
           true,
-          undefined,
-          false,
-          true
+          { orphan: true }
         ));
       }
 
-      return mode === "flat"
+      const children = mode === "flat"
         ? [...items, ...orphanItems]
         : [...buildTree(vscode, items, groupsExpanded), ...orphanItems];
+      await this.updateContexts({ "explorerTasks.taskConfigurationChecked": true });
+      return children;
     } catch (error) {
       vscode.window.showErrorMessage(
         `Could not load tasks: ${error.message || error}`
@@ -312,7 +311,7 @@ class TasksProvider {
 }
 
 class TaskItem extends vscode.TreeItem {
-  constructor(task, key, running, icon, hidden, orphan = false, duplicate = false) {
+  constructor(task, key, running, { definition, orphan = false, duplicate = false, locked = false }) {
     super(
       task.name,
       vscode.TreeItemCollapsibleState.None
@@ -322,6 +321,8 @@ class TaskItem extends vscode.TreeItem {
     this.key = key;
     this.running = running;
 
+    const icon = configuredTaskIcon(definition);
+    const hidden = definition?.hide === true;
     this.hidden = hidden;
     this.orphan = orphan;
     this.duplicate = duplicate;
@@ -343,6 +344,22 @@ class TaskItem extends vscode.TreeItem {
     } else if (hidden) {
       this.description = "Hidden";
     }
+
+    const folder = typeof task.scope === "object" ? task.scope : undefined;
+    const folderLocation = folder?.uri?.scheme === "file"
+      ? folder.uri.fsPath
+      : folder?.uri?.toString();
+    const folders = vscode.workspace.workspaceFolders;
+    if (folders?.length > 1) {
+      const sharedName = folder && folders.some(other =>
+        other.name === folder.name && other.uri.toString() !== folder.uri.toString()
+      );
+      const scopeLabel = folder
+        ? (sharedName ? folderLocation : folder.name || folderLocation)
+        : "Workspace";
+      this.description = [this.description, scopeLabel].filter(Boolean).join(" · ");
+    }
+
     if (duplicate) {
       this.resourceUri = vscode.Uri.parse(
         `explorer-task-duplicate:/${encodeURIComponent(key)}`
@@ -369,7 +386,7 @@ class TaskItem extends vscode.TreeItem {
       );
     }
 
-    if (!running && !duplicate) {
+    if (!locked && !running && !duplicate) {
       this.command = {
         command: "explorerTasks.runTask",
         title: "Run Task",
@@ -403,12 +420,84 @@ class TaskItem extends vscode.TreeItem {
       );
     } else {
       this.tooltip.appendMarkdown(
-        `$(play) Click to run`
+        locked ? "$(play) Use the Run action to start this task" : "$(play) Click to run"
       );
+    }
+
+    this.tooltip.appendMarkdown("\n\n");
+    if (!duplicate && !orphan) {
+      appendTaskPreview(this.tooltip, task.execution, definition);
+    }
+
+    if (folderLocation) {
+      appendTooltipCode(this.tooltip, "Source folder", folderLocation);
+    } else if (task.scope === vscode.TaskScope.Workspace) {
+      this.tooltip.appendMarkdown("**Scope** Workspace");
     }
 
     this.tooltip.supportThemeIcons = true;
   }
+}
+
+function appendTaskPreview(tooltip, execution, definition) {
+  const command = taskCommandPreview(execution, definition);
+  if (command) {
+    appendTooltipCode(tooltip, "Command", command);
+  }
+
+  const dependsOn = definition?.dependsOn;
+  const dependencies = Array.isArray(dependsOn) ? dependsOn : dependsOn ? [dependsOn] : [];
+  if (dependencies.length > 0) {
+    const labels = dependencies.map(dependency =>
+      typeof dependency === "string" ? dependency : JSON.stringify(dependency)
+    );
+    appendTooltipCode(tooltip, "Depends on", labels.join("\n"));
+  }
+}
+
+function taskCommandPreview(execution, definition) {
+  if (execution?.commandLine) return execution.commandLine;
+
+  const executable = execution?.command || execution?.process;
+  const command = executable || definition?.command;
+  if (!command) return undefined;
+
+  const args = executable ? execution.args : definition?.args;
+  const parts = Array.isArray(args) ? args : [];
+  const processTask = Boolean(execution?.process) || definition?.type === "process";
+  if (typeof command === "string" && parts.length === 0 && !processTask) {
+    return command;
+  }
+
+  return [command, ...parts].map(part => formatCommandPart(part, processTask))
+    .filter(part => part !== undefined).join(" ");
+}
+
+function formatCommandPart(part, processTask) {
+  const value = typeof part === "string" ? part : part?.value;
+  if (typeof value !== "string") return undefined;
+
+  switch (part?.quoting) {
+    case "escape":
+    case vscode.ShellQuoting.Escape:
+      return value ? value.replace(/[\s\\]/g, "\\$&") : "''";
+    case "weak":
+    case vscode.ShellQuoting.Weak:
+      return '"' + value.replaceAll('"', '\\"') + '"';
+    case "strong":
+    case vscode.ShellQuoting.Strong:
+      break;
+    default:
+      if (!processTask && /^(["']).*\1$/s.test(value)) return value;
+      if (processTask ? /^[\w./:@%+=,-]+$/.test(value) : /^\S+$/.test(value)) return value;
+  }
+
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function appendTooltipCode(tooltip, heading, text) {
+  const block = text.split(/\r\n|\r|\n/).map(line => `    ${line}`).join("\n");
+  tooltip.appendMarkdown(`**${heading}**\n\n${block}\n\n`);
 }
 
 function activate(context) {
@@ -548,6 +637,24 @@ function activate(context) {
     () => provider.setShowHidden(false)
   );
 
+  const lockTasksCommand = vscode.commands.registerCommand(
+    "explorerTasks.lockTasks",
+    () => vscode.workspace.getConfiguration("explorerTasks").update(
+      "lockTasks",
+      true,
+      vscode.ConfigurationTarget.Workspace
+    )
+  );
+
+  const unlockTasksCommand = vscode.commands.registerCommand(
+    "explorerTasks.unlockTasks",
+    () => vscode.workspace.getConfiguration("explorerTasks").update(
+      "lockTasks",
+      false,
+      vscode.ConfigurationTarget.Workspace
+    )
+  );
+
   const toggleGroupExpansionCommand = vscode.commands.registerCommand(
     "explorerTasks.toggleGroupExpansion",
     async () => {
@@ -630,7 +737,8 @@ function activate(context) {
       if (
         event.affectsConfiguration("tasks") ||
         event.affectsConfiguration("explorerTasks.grouping.expanded") ||
-        event.affectsConfiguration("explorerTasks.viewMode")
+        event.affectsConfiguration("explorerTasks.viewMode") ||
+        event.affectsConfiguration("explorerTasks.lockTasks")
       ) {
         provider.scheduleRefresh();
       }
@@ -670,6 +778,8 @@ function activate(context) {
     unhideTaskCommand,
     showHiddenTasksCommand,
     hideHiddenTasksCommand,
+    lockTasksCommand,
+    unlockTasksCommand,
     toggleGroupExpansionCommand,
     toggleViewModeCommand,
     expandGroupsCommand,
@@ -1046,20 +1156,6 @@ function scopeOrder(task) {
   return (vscode.workspace.workspaceFolders || []).findIndex(
     folder => folder.uri.toString() === task.scope?.uri?.toString()
   );
-}
-
-function groupsExpandedByDefault() {
-  const configuration = vscode.workspace.getConfiguration("explorerTasks");
-  return configuration.get
-    ? configuration.get("grouping.expanded", true)
-    : true;
-}
-
-function viewMode() {
-  const configuration = vscode.workspace.getConfiguration("explorerTasks");
-  return configuration.get
-    ? configuration.get("viewMode", "tree")
-    : "tree";
 }
 
 function escapeMarkdown(value) {
