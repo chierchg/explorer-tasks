@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+- Preserve existing task inputs and JSONC comments when **Add Task** creates a missing task array in a `.code-workspace` file or adds the first task to an empty array.
+
 ## 1.0.2
 
 - Prevent the Create `tasks.json` action from appearing briefly while project tasks are still loading.
